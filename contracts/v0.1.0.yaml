@@ -1,0 +1,156 @@
+# 版本合约 v0.1.0 - RSS内容采集器
+
+version: v0.1.0
+name: rss-content-collector
+description: 实现基于RSSHub的内容采集服务，支持多平台内容抓取
+type: feature
+
+# 需求定义
+requirements:
+  functional:
+    user_stories:
+      - story: 系统可以从RSSHub获取指定博主的内容
+        acceptance_criteria:
+          - 支持Bilibili UP主动态抓取
+          - 支持知乎用户回答/文章抓取
+          - 支持微信公众号文章抓取
+          - 支持抖音创作者内容抓取
+          - 抓取的内容存储到数据库
+          - 避免重复抓取相同内容
+        priority: high
+      
+      - story: 系统可以定时自动抓取订阅源更新
+        acceptance_criteria:
+          - 使用BullMQ实现定时任务
+          - 可配置抓取频率（默认15分钟）
+          - 失败自动重试（最多3次）
+          - 记录抓取日志
+        priority: high
+      
+      - story: 管理员可以添加/删除订阅源
+        acceptance_criteria:
+          - 提供API接口管理订阅源
+          - 验证RSSHub URL有效性
+          - 支持批量导入订阅源
+        priority: medium
+    
+    business_rules:
+      - 同一内容（platform + platformId）不重复存储
+      - 抓取失败超过3次的源标记为inactive
+      - 每个源最多保留最近1000条内容
+      - 抓取间隔不少于5分钟
+
+  non_functional:
+    performance:
+      - 单次抓取响应时间 < 5s (P95)
+      - 支持100个并发抓取任务
+    
+    reliability:
+      - 抓取失败自动重试
+      - 数据库写入事务保证
+      - RSSHub不可用时优雅降级
+    
+    maintainability:
+      - 代码覆盖率 >= 70%
+      - 核心函数有文档注释
+
+# 交付物清单
+deliverables:
+  - type: code
+    path: src/services/collector/rss-fetcher.ts
+    description: RSS内容获取服务
+  
+  - type: code
+    path: src/services/collector/content-parser.ts
+    description: 内容解析服务（标准化不同平台的内容）
+  
+  - type: code
+    path: src/services/collector/deduplicator.ts
+    description: 去重服务
+  
+  - type: code
+    path: src/workers/collector-worker.ts
+    description: 采集任务Worker
+  
+  - type: code
+    path: src/api/sources.ts
+    description: 订阅源管理API
+  
+  - type: test
+    path: tests/services/collector.test.ts
+    description: 采集服务测试
+  
+  - type: test
+    path: tests/api/sources.test.ts
+    description: API接口测试
+  
+  - type: docs
+    path: docs/collector-service.md
+    description: 采集服务文档
+  
+  - type: config
+    path: src/config/rsshub-routes.ts
+    description: RSSHub路由配置
+
+# 质量门禁
+quality_gates:
+  - name: lint
+    tool: eslint
+    command: npm run lint
+    threshold: "no-errors"
+    failOnError: true
+  
+  - name: test
+    tool: vitest
+    command: npm run test:coverage
+    threshold: "coverage >= 70%"
+    failOnError: true
+  
+  - name: type-check
+    tool: typescript
+    command: npm run type-check
+    threshold: "no-errors"
+    failOnError: true
+
+# 执行边界
+execution:
+  allowed_paths:
+    - src/services/collector/**
+    - src/workers/**
+    - src/api/sources.ts
+    - src/config/**
+    - tests/**
+    - docs/**
+    - prisma/**
+  
+  forbidden_paths:
+    - .env
+    - .env.local
+    - "**/*.key"
+    - src/services/ai/** # AI服务属于后续版本
+    - src/services/delivery/** # 推送服务属于后续版本
+  
+  max_file_size: 500
+  
+  require_approval:
+    - external-api-call
+    - database-migration
+    - docker-config-change
+
+# 当前状态
+status: spec
+
+# 证据要求
+evidence_requirements:
+  - test-results
+  - coverage-report
+  - lint-report
+  - type-check
+
+# 元数据
+metadata:
+  created_at: "2026-10-11T09:37:00Z"
+  updated_at: "2026-10-11T09:37:00Z"
+  created_by: human
+  worktree_path: null
+  branch_name: null

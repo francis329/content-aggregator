@@ -1,0 +1,160 @@
+// Prisma Schema for Content Aggregator
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+// 用户模型
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String?
+  wechatOpenId  String?  @unique @map("wechat_open_id")
+  telegramId    String?  @unique @map("telegram_id")
+  
+  preferences   Json?    // 用户偏好设置
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  
+  subscriptions Subscription[]
+  interactions  UserInteraction[]
+  
+  @@map("users")
+}
+
+// 订阅源
+model Source {
+  id          String   @id @default(cuid())
+  platform    String   // bilibili, douyin, zhihu, wechat, etc.
+  platformId  String   @map("platform_id") // 平台上的唯一标识
+  name        String   // 博主/频道名称
+  avatar      String?
+  description String?
+  rssUrl      String?  @map("rss_url") // RSSHub生成的RSS地址
+  
+  category    String?  // 分类：科技、娱乐、教育等
+  tags        String[] // 标签
+  metadata    Json?    // 平台特定的元数据
+  
+  isActive    Boolean  @default(true) @map("is_active")
+  lastFetchAt DateTime? @map("last_fetch_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  
+  contents      Content[]
+  subscriptions Subscription[]
+  
+  @@unique([platform, platformId])
+  @@index([platform])
+  @@index([category])
+  @@map("sources")
+}
+
+// 用户订阅
+model Subscription {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  sourceId  String   @map("source_id")
+  
+  priority  Int      @default(0) // 优先级：越高越重要
+  muteUntil DateTime? @map("mute_until") // 静音到某个时间
+  
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, sourceId])
+  @@index([userId])
+  @@map("subscriptions")
+}
+
+// 内容
+model Content {
+  id          String   @id @default(cuid())
+  sourceId    String   @map("source_id")
+  
+  // 基本信息
+  title       String
+  summary     String?  @db.Text
+  content     String?  @db.Text // 完整内容（如果有）
+  coverImage  String?  @map("cover_image")
+  url         String   // 原始链接
+  
+  // 平台信息
+  platform    String   // 冗余字段，便于查询
+  platformId  String   @map("platform_id") // 平台上的内容ID
+  
+  // AI处理结果
+  qualityScore Float?  @map("quality_score") // 质量评分 0-1
+  embedding   Unsupported("vector(1024)")? // 内容向量
+  categories  String[] // AI提取的分类
+  keywords    String[] // AI提取的关键词
+  
+  // 元数据
+  publishedAt DateTime @map("published_at")
+  fetchedAt   DateTime @default(now()) @map("fetched_at")
+  
+  source       Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  interactions UserInteraction[]
+  deliveries   ContentDelivery[]
+  
+  @@unique([platform, platformId])
+  @@index([sourceId])
+  @@index([publishedAt])
+  @@index([qualityScore])
+  @@map("contents")
+}
+
+// 用户交互
+model UserInteraction {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  contentId String   @map("content_id")
+  
+  action    String   // view, like, bookmark, skip
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, contentId, action])
+  @@index([userId, createdAt])
+  @@map("user_interactions")
+}
+
+// 内容推送记录
+model ContentDelivery {
+  id        String   @id @default(cuid())
+  contentId String   @map("content_id")
+  userId    String   @map("user_id")
+  
+  channel   String   // wechat, telegram, email, web
+  status    String   // pending, sent, failed, read
+  sentAt    DateTime? @map("sent_at")
+  readAt    DateTime? @map("read_at")
+  
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, status])
+  @@index([createdAt])
+  @@map("content_deliveries")
+}
+
+// 系统配置
+model SystemConfig {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  
+  @@map("system_configs")
+}
