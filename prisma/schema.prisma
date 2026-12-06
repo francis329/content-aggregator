@@ -44,6 +44,7 @@ model Source {
   metadata    Json?    // 平台特定的元数据
   
   isActive    Boolean  @default(true) @map("is_active")
+  consecutiveFailures Int @default(0) @map("consecutive_failures")
   lastFetchAt DateTime? @map("last_fetch_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")

@@ -44,3 +44,6 @@ prisma/migrations/
 
 # Docker
 docker-data/
+
+# Test artifacts
+artifacts/*/

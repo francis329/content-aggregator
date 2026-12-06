@@ -3,60 +3,68 @@ import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import { PrismaClient } from '@prisma/client';
 import { logger } from './utils/logger.js';
+import { registerSourceRoutes } from './api/sources.js';
+import { createNodeFetcher, createRssParser } from './utils/http.js';
+import { startCollectorWorker } from './workers/collector-worker.js';
 
 const prisma = new PrismaClient();
 
-const fastify = Fastify({
-  logger: logger
-});
+const fastify = Fastify({ logger });
 
-// Plugins
-await fastify.register(cors, {
-  origin: true
-});
+await fastify.register(cors, { origin: true });
+await fastify.register(rateLimit, { max: 100, timeWindow: '1 minute' });
 
-await fastify.register(rateLimit, {
-  max: 100,
-  timeWindow: '1 minute'
-});
+fastify.get('/health', async () => ({
+  status: 'ok',
+  timestamp: new Date().toISOString()
+}));
 
-// Health check
-fastify.get('/health', async (request, reply) => {
-  return { status: 'ok', timestamp: new Date().toISOString() };
-});
+const rsshubBase = process.env.RSSHUB_URL || 'https://rsshub.app';
+registerSourceRoutes(fastify, { prisma, rsshubBase });
 
-// API routes (will be added)
-fastify.get('/api/v1/contents', async (request, reply) => {
+fastify.get('/api/v1/contents', async () => {
   const contents = await prisma.content.findMany({
     take: 20,
     orderBy: { publishedAt: 'desc' },
-    include: {
-      source: true
-    }
+    include: { source: true }
   });
-  
   return { data: contents };
 });
 
-// Start server
-const start = async () => {
-  try {
-    const port = Number(process.env.PORT) || 3000;
-    const host = process.env.HOST || '0.0.0.0';
-    
-    await fastify.listen({ port, host });
-    console.log(`🚀 Server listening on http://${host}:${port}`);
-  } catch (err) {
-    fastify.log.error(err);
-    process.exit(1);
-  }
-};
-
-// Graceful shutdown
-process.on('SIGINT', async () => {
+const shutdown = async () => {
   await fastify.close();
   await prisma.$disconnect();
   process.exit(0);
-});
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
-start();
+const start = async () => {
+  const port = Number(process.env.PORT) || 3000;
+  const host = process.env.HOST || '0.0.0.0';
+  await fastify.listen({ port, host });
+  logger.info(`server listening on http://${host}:${port}`);
+
+  // 启动采集 Worker（需要 Redis）
+  const redisUrl = process.env.REDIS_URL;
+  if (redisUrl) {
+    const intervalMs = Number(process.env.COLLECT_INTERVAL_MS) || 15 * 60 * 1000;
+    const { close } = await startCollectorWorker({
+      prisma,
+      redisUrl,
+      rsshubBase,
+      intervalMs,
+      http: createNodeFetcher(),
+      parser: createRssParser()
+    });
+    logger.info({ intervalMs }, 'collector worker started');
+    process.on('SIGTERM', close);
+  } else {
+    logger.warn('REDIS_URL not set; collector worker disabled');
+  }
+};
+
+start().catch((err) => {
+  logger.error(err);
+  process.exit(1);
+});
